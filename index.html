@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Slab Optimizer 2.0</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 fill=%22%230f172a%22 rx=%2220%22/><path d=%22M55 15L25 55h25L45 85l30-40H50l5-30z%22 fill=%22%23fbbf24%22/></svg>">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Pretendard:wght@400;600;700;900&display=swap');
+        body { font-family: 'Pretendard', sans-serif; background-color: #f8fafc; }
+        input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+        
+        .slab-bg { 
+            background-color: #ffffff;
+            background-position: center;
+            background-repeat: no-repeat;
+            background-size: 100% 100%;
+            border-radius: 0 !important;
+            box-sizing: content-box;
+            border: 2px solid #cbd5e1;
+            position: relative;
+            transition: all 0.3s ease;
+        }
+        
+        .piece-container { 
+            overflow: hidden; display: flex; align-items: center; justify-content: center; 
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); z-index: 20; cursor: default; border-radius: 0 !important; 
+            box-sizing: border-box; border: 1px solid #1e40af;
+            position: absolute;
+        }
+
+        .piece-glass {
+            background-color: rgba(255, 255, 255, 0.2);
+            backdrop-filter: blur(1px);
+        }
+
+        .piece-text {
+            color: #1e3a8a; font-weight: 900;
+            text-shadow: -1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff, 1px 1px 0 #fff;
+            pointer-events: none;
+            white-space: nowrap;
+        }
+
+        #simple-guide { 
+            pointer-events: none; z-index: 50; position: absolute; display: none;
+            background-color: rgba(245, 158, 11, 0.1); border-left: 2px dashed #f59e0b; border-top: 2px dashed #f59e0b;
+        }
+        .guide-label {
+            position: absolute; background: #f59e0b; color: white; padding: 2px 6px;
+            border-radius: 4px; font-size: 10px; font-weight: 800; white-space: nowrap;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .row-error { background-color: #fef2f2 !important; border: 1px solid #fee2e2; }
+        .text-error { color: #ef4444 !important; font-weight: 800; }
+        input:focus { background-color: #f0f7ff; }
+    </style>
+</head>
+<body class="p-4 md:p-10">
+    <div id="root" class="max-w-7xl mx-auto">
+        <header class="mb-10 flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+            <div>
+                <h1 class="text-3xl font-bold text-slate-900 tracking-tighter flex items-center gap-2">
+                    <i data-lucide="layout-panel-top" class="text-blue-600"></i> 세라믹 재단 배치 도우미 <span class="text-blue-600">2.0</span>
+                </h1>
+                 <p class="text-slate-500 mt-1 font-medium text-sm">원판 크기와 유리 조각 리스트를 입력하면, 회전 없이 배치해 필요한 원판 장수와 분할 그림을 보여줍니다.</p>
+            </div>
+            <div class="flex gap-4 flex-wrap">
+                <div class="bg-white px-5 py-3 rounded-2xl shadow-sm border border-slate-200 text-center min-w-[90px]">
+                    <span class="text-[10px] font-bold text-slate-500 uppercase block mb-1 text-xs">필요 원장 수</span>
+                    <span id="slab-count" class="text-xl font-mono font-bold text-blue-600">0</span>
+                </div>
+                <div class="bg-white px-5 py-3 rounded-2xl shadow-sm border border-slate-200 text-center min-w-[110px]">
+                    <span class="text-[10px] font-bold text-slate-500 uppercase block mb-1 text-xs">총 조각 면적</span>
+                    <span id="used-area" class="text-lg font-mono font-bold text-indigo-600">0.000 m²</span>
+                </div>
+                <div class="bg-white px-5 py-3 rounded-2xl shadow-sm border border-slate-200 text-center min-w-[110px]">
+                    <span class="text-[10px] font-bold text-slate-500 uppercase block mb-1 text-xs">잔여 면적 합계</span>
+                    <span id="loss-value" class="text-lg font-mono font-bold text-emerald-600">0.000 m²</span>
+                </div>
+                <div class="bg-white px-5 py-3 rounded-2xl shadow-sm border border-slate-200 text-center min-w-[110px] ring-2 ring-blue-500/20">
+                    <span class="text-[10px] font-bold text-blue-500 uppercase block mb-1 font-black text-xs">재단 효율</span>
+                    <span id="efficiency-value" class="text-xl font-mono font-bold text-blue-700">0.0%</span>
+                </div>
+            </div>
+        </header>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
+            <div class="lg:col-span-4 space-y-6">
+                <section class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                    <h2 class="font-bold text-slate-800 text-sm uppercase tracking-wider flex items-center gap-2">
+                        <i data-lucide="maximize-2" class="w-4 h-4 text-blue-500"></i> 원장 규격 설정
+                    </h2>
+                    <div class="flex items-center gap-3 font-mono mt-4 mb-4">
+                        <div class="flex-1">
+                            <label class="text-[10px] font-bold text-slate-400 ml-1 block mb-1 uppercase">가로(W)</label>
+                            <input type="number" id="main-w" value="2400" oninput="debouncedCalculate(); updateValidationStyles();" class="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-lg">
+                        </div>
+                        <button onclick="swapMainSize()" class="mt-5 p-2 bg-white border border-slate-200 rounded-full hover:bg-slate-50 transition-all text-blue-500 shadow-sm" title="가로/세로 전환">
+                            <i data-lucide="refresh-cw" class="w-5 h-5"></i>
+                        </button>
+                        <div class="flex-1">
+                            <label class="text-[10px] font-bold text-slate-400 ml-1 block mb-1 uppercase">세로(H)</label>
+                            <input type="number" id="main-h" value="1200" oninput="debouncedCalculate(); updateValidationStyles();" class="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-lg">
+                        </div>
+                    </div>
+
+                    <div class="space-y-2">
+                        <label class="block text-[11px] font-bold text-slate-500 uppercase ml-1">세라믹 이미지 적용</label>
+                        <div class="flex gap-2">
+                            <label class="flex-1 flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold py-3 rounded-xl cursor-pointer transition-all shadow-md active:scale-95">
+                                <i data-lucide="image-plus" class="w-4 h-4"></i>
+                                이미지 첨부
+                                <input type="file" id="slab-image-input" accept="image/*" class="hidden" onchange="handleImageUpload(this)">
+                            </label>
+                            <button onclick="removeImage()" id="btn-remove-img" class="hidden p-3 bg-red-50 text-red-500 rounded-xl hover:bg-red-100 transition-all border border-red-200"title="삭제">
+                                <i data-lucide="trash-2" class="w-5 h-5"></i>
+                            </button>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                    <div class="flex justify-between items-center mb-1">
+                        <h2 class="font-bold text-slate-800 text-sm uppercase tracking-wider flex items-center gap-2">
+                            <i data-lucide="list-checks" class="w-4 h-4 text-blue-500"></i> 조각 리스트 입력
+                        </h2>
+                        <button onclick="resetList()" class="flex items-center gap-1 text-[11px] font-bold text-white bg-red-500 hover:bg-red-600 active:bg-red-700 px-3 py-1.5 rounded-lg shadow-sm transition-colors">
+                            <span>초기화</span>
+                        </button>
+                    </div>
+                    <p class="text-slate-400 font-medium mb-3 text-[11px]">[ENTER]키를 눌러 행을 추가하거나 가로 입력창을 선택해 값을 붙여넣기 하세요.</p>
+                    <div class="grid grid-cols-12 gap-2 mb-2 px-2 text-[10px] font-bold text-slate-400">
+                        <div class="col-span-2 text-center">ID</div>
+                        <div class="col-span-3 text-center">가로(W)</div>
+                        <div class="col-span-3 text-center">세로(H)</div>
+                        <div class="col-span-4 text-center">수량</div>
+                    </div>
+                    <div id="piece-list" class="space-y-3 max-h-[400px] overflow-y-auto pr-1">
+                </section>
+            </div>
+
+            <div id="visualizer-container" class="lg:col-span-8 flex flex-col gap-8 items-center min-h-[400px]">
+                </div>
+        </div>
+    </div>
+
+    <script>
+        let pieces = [{ w: 1200, h: 800, qty: 1 }];
+        let currentScale = 1;
+        let slabImageUrl = "";
+        let calculationTimer = null;
+
+        // --- Core Engine: Guillotine Packer ---
+        // 성능과 배치 효율을 극대화한 클래스입니다.
+        class BinPacker {
+            constructor(binWidth, binHeight) {
+                this.binWidth = binWidth;
+                this.binHeight = binHeight;
+                this.slabs = []; // { items: [], freeRects: [] }
+                this.addNewSlab();
+            }
+
+            addNewSlab() {
+                this.slabs.push({
+                    items: [],
+                    freeRects: [{ x: 0, y: 0, w: this.binWidth, h: this.binHeight }]
+                });
+            }
+
+            fit(items) {
+                // 큰 조각부터 배치해야 효율이 좋음 (Best Area Fit Heuristic)
+                // 단, ID 순서를 너무 뒤섞지 않기 위해 원본 인덱스는 유지하지 않음
+                // 여기서는 시각적 안정성을 위해 높이(H) > 너비(W) 순 정렬
+                let sortedItems = [...items].sort((a, b) => Math.max(b.w, b.h) - Math.max(a.w, a.h));
+                
+                sortedItems.forEach(item => {
+                    let placed = false;
+                    for (let slab of this.slabs) {
+                        let bestRect = this.findBestFreeRect(slab.freeRects, item);
+                        if (bestRect) {
+                            this.placeItem(slab, bestRect, item);
+                            placed = true;
+                            break;
+                        }
+                    }
+                    if (!placed) {
+                        this.addNewSlab();
+                        let slab = this.slabs[this.slabs.length - 1];
+                        let bestRect = this.findBestFreeRect(slab.freeRects, item);
+                        if (bestRect) {
+                            this.placeItem(slab, bestRect, item);
+                        } else {
+                            // 원판보다 큰 조각은 배치 불가 처리 (UI에서 경고 표시 됨)
+                            console.warn("Item too big for slab:", item);
+                        }
+                    }
+                });
+                return this.slabs;
+            }
+
+            findBestFreeRect(freeRects, item) {
+                // Best Area Fit: 남은 면적이 가장 작은(딱 맞는) 공간을 찾음
+                let bestRect = null;
+                let bestAreaFit = Number.MAX_VALUE;
+
+                for (let rect of freeRects) {
+                    // 회전 없음 조건: item.w <= rect.w && item.h <= rect.h
+                    if (item.w <= rect.w && item.h <= rect.h) {
+                        let areaFit = rect.w * rect.h - item.w * item.h;
+                        if (areaFit < bestAreaFit) {
+                            bestRect = rect;
+                            bestAreaFit = areaFit;
+                        }
+                    }
+                }
+                return bestRect;
+            }
+
+            placeItem(slab, rect, item) {
+                // 아이템 배치
+                slab.items.push({ ...item, x: rect.x, y: rect.y });
+
+                // 공간 분할 (Guillotine Split)
+                // 사용된 rect를 freeRects에서 제거하고, 남은 공간을 두 개의 새 사각형으로 분할
+                // 가로로 먼저 자를지 세로로 먼저 자를지 결정 (짧은 변을 남기는 쪽이 유리)
+                let freeRects = slab.freeRects;
+                let index = freeRects.indexOf(rect);
+                if (index > -1) freeRects.splice(index, 1);
+
+                // Split strategy: Short Axis Split (SAS) generally better for diverse shapes
+                const w = rect.w - item.w;
+                const h = rect.h - item.h;
+
+                if (w > h) {
+                    // Split vertically
+                    if (w > 0) freeRects.push({ x: rect.x + item.w, y: rect.y, w: w, h: rect.h });
+                    if (h > 0) freeRects.push({ x: rect.x, y: rect.y + item.h, w: item.w, h: h });
+                } else {
+                    // Split horizontally
+                    if (h > 0) freeRects.push({ x: rect.x, y: rect.y + item.h, w: rect.w, h: h });
+                    if (w > 0) freeRects.push({ x: rect.x + item.w, y: rect.y, w: w, h: item.h });
+                }
+                
+                // Merge strategies could go here, but omitted for JS performance in DOM logic
+            }
+        }
+        // -------------------------------------
+
+        function init() { renderList(); debouncedCalculate(); lucide.createIcons(); }
+
+        function handleImageUpload(input) {
+            const file = input.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    slabImageUrl = e.target.result;
+                    document.getElementById('btn-remove-img').classList.remove('hidden');
+                    calculate();
+                };
+                reader.readAsDataURL(file);
+            }
+        }
+
+        function removeImage() {
+            slabImageUrl = "";
+            document.getElementById('slab-image-input').value = "";
+            document.getElementById('btn-remove-img').classList.add('hidden');
+            calculate();
+        }
+
+        function handlePaste(e, startIdx) {
+            const clipboardData = e.clipboardData || window.clipboardData;
+            const pastedText = clipboardData.getData('text');
+            if (!pastedText.trim() || (!pastedText.includes('\t') && !pastedText.includes('\n'))) return;
+            e.preventDefault();
+            const rows = pastedText.trim().split(/\r\n|\n|\r/);
+            rows.forEach((row, i) => {
+                const cols = row.split('\t');
+                if (cols.length >= 2) {
+                    const w = parseFloat(cols[0].replace(/[^0-9.]/g, ''));
+                    const h = parseFloat(cols[1].replace(/[^0-9.]/g, ''));
+                    const qty = cols[2] ? parseInt(cols[2].replace(/[^0-9]/g, '')) : 1;
+                    if (!isNaN(w) && !isNaN(h)) {
+                        const targetIdx = startIdx + i;
+                        const pData = { w, h, qty: isNaN(qty) || qty <= 0 ? 1 : qty };
+                        if (targetIdx < pieces.length) pieces[targetIdx] = pData;
+                        else pieces.push(pData);
+                    }
+                }
+            });
+            renderList(); debouncedCalculate();
+        }
+
+        function resetList() {
+            pieces = [{ w: null, h: null, qty: 1 }];
+            renderList(); debouncedCalculate();
+        }
+
+        function swapMainSize() {
+            const w = document.getElementById('main-w'), h = document.getElementById('main-h');
+            [w.value, h.value] = [h.value, w.value];
+            debouncedCalculate(); renderList();
+        }
+
+        function renderList() {
+            const container = document.getElementById('piece-list');
+            // 포커스 유지를 위해 전체 재생성 대신 값 업데이트가 좋으나, 구조 단순화를 위해 유지하되 포커스 복구는 제거
+            // 데이터 바인딩 로직 수정: input 이벤트에서 UI를 다시 그리지 않음.
+            container.innerHTML = '';
+            const mW = parseFloat(document.getElementById('main-w').value) || 0;
+            const mH = parseFloat(document.getElementById('main-h').value) || 0;
+
+            pieces.forEach((p, idx) => {
+                const isOverSize = (p.w > mW || p.h > mH);
+                const div = document.createElement('div');
+                div.id = `row-${idx}`;
+                div.className = `grid grid-cols-12 gap-2 items-center p-2 rounded-xl transition-all ${isOverSize ? 'row-error ring-1 ring-red-400' : 'bg-slate-50'}`;
+                
+                // 이벤트 핸들러를 HTML 문자열 대신 직접 바인딩하여 성능 향상 가능하지만 가독성 유지
+                div.innerHTML = `
+                    <div class="col-span-2 text-[11px] font-black ${isOverSize ? 'text-error' : 'text-slate-400'} text-center">A${idx + 1}</div>
+                    <div class="col-span-3"><input type="number" value="${p.w || ''}" data-id="w-${idx}" onpaste="handlePaste(event, ${idx})" onkeydown="handleEnter(event, ${idx})" oninput="updatePiece(${idx}, 'w', this.value)" class="w-full p-2 bg-white border border-slate-200 rounded-lg text-sm font-mono outline-none ${isOverSize && p.w > mW ? 'text-red-600 font-bold' : ''}" placeholder="W"></div>
+                    <div class="col-span-3"><input type="number" value="${p.h || ''}" data-id="h-${idx}" onpaste="handlePaste(event, ${idx})" onkeydown="handleEnter(event, ${idx})" oninput="updatePiece(${idx}, 'h', this.value)" class="w-full p-2 bg-white border border-slate-200 rounded-lg text-sm font-mono outline-none ${isOverSize && p.h > mH ? 'text-red-600 font-bold' : ''}" placeholder="H"></div>
+                    <div class="col-span-4"><input type="number" value="${p.qty || ''}" data-id="qty-${idx}" onkeydown="handleEnter(event, ${idx})" oninput="updatePiece(${idx}, 'qty', this.value)" class="w-full p-2 bg-white border border-slate-200 rounded-lg text-sm text-center font-bold text-blue-600 outline-none" placeholder="Qty"></div>
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        function updateValidationStyles() {
+            const mW = parseFloat(document.getElementById('main-w').value) || 0;
+            const mH = parseFloat(document.getElementById('main-h').value) || 0;
+            pieces.forEach((p, idx) => {
+                const row = document.getElementById(`row-${idx}`);
+                if (row) {
+                    const isOverSize = (p.w > mW || p.h > mH);
+                    const idText = row.querySelector('div:first-child');
+                    
+                    // 클래스 토글링으로 리플로우 최소화
+                    if (isOverSize) {
+                        row.classList.add('row-error', 'ring-1', 'ring-red-400');
+                        row.classList.remove('bg-slate-50');
+                        idText.classList.add('text-error');
+                        idText.classList.remove('text-slate-400');
+                    } else {
+                        row.classList.remove('row-error', 'ring-1', 'ring-red-400');
+                        row.classList.add('bg-slate-50');
+                        idText.classList.remove('text-error');
+                        idText.classList.add('text-slate-400');
+                    }
+                }
+            });
+        }
+
+        function handleEnter(e, idx) {
+            if (e.key === 'Enter') {
+                pieces.push({ w: null, h: null, qty: 1 });
+                renderList();
+                setTimeout(() => {
+                    const next = document.querySelector(`[data-id="w-${idx + 1}"]`);
+                    if (next) next.focus();
+                }, 10);
+            }
+        }
+
+        // --- Performance Fix: Debounce ---
+        function updatePiece(idx, field, val) { 
+            pieces[idx][field] = parseFloat(val); 
+            updateValidationStyles(); // 스타일은 즉시 업데이트 (피드백)
+            debouncedCalculate(); // 무거운 계산은 지연 실행
+        }
+
+        function debouncedCalculate() {
+            if (calculationTimer) clearTimeout(calculationTimer);
+            calculationTimer = setTimeout(() => {
+                calculate();
+            }, 300); // 300ms 대기
+        }
+        // ---------------------------------
+
+        function handleSimpleHover(e) {
+            const board = e.currentTarget;
+            const rect = board.getBoundingClientRect();
+            const mW = parseFloat(document.getElementById('main-w').value);
+            const mH = parseFloat(document.getElementById('main-h').value);
+            
+            // Zero Division Error 방지
+            if (currentScale <= 0) return;
+
+            const mmX = Math.round((e.clientX - rect.left) / currentScale);
+            const mmY = Math.round((e.clientY - rect.top) / currentScale);
+            const safeX = Math.max(0, Math.min(mmX, mW)), safeY = Math.max(0, Math.min(mmY, mH));
+
+            let guide = document.getElementById('simple-guide');
+            if (!guide) {
+                guide = document.createElement('div');
+                guide.id = 'simple-guide';
+                board.appendChild(guide);
+            }
+            const remW = Math.round((mW - safeX) * 10) / 10;
+            const remH = Math.round((mH - safeY) * 10) / 10;
+            
+            guide.style.display = 'block';
+            guide.style.left = `${safeX * currentScale}px`; 
+            guide.style.top = `${safeY * currentScale}px`;
+            guide.style.width = `${(mW - safeX) * currentScale}px`; 
+            guide.style.height = `${(mH - safeY) * currentScale}px`;
+
+            const wLabelTop = (safeY < 100) ? '10px' : '-24px';
+            const hLabelLeft = (safeX < 100) ? '10px' : '-52px';
+            const hLabelTransform = (safeX < 60) ? 'translateY(-50%)' : 'translateY(-50%) rotate(-90deg)';
+
+            guide.innerHTML = `
+                <div class="guide-label" style="top: ${wLabelTop}; left: 50%; transform: translateX(-50%)">${remW}mm</div>
+                <div class="guide-label" style="left: ${hLabelLeft}; top: 50%; transform: ${hLabelTransform}">${remH}mm</div>
+            `;
+        }
+
+        function calculate() {
+            const mWInput = document.getElementById('main-w').value;
+            const mHInput = document.getElementById('main-h').value;
+            const mW = parseFloat(mWInput) || 0;
+            const mH = parseFloat(mHInput) || 0;
+            
+            const container = document.getElementById('visualizer-container');
+            container.innerHTML = '';
+            
+            // Fatal Error 방지: 유효하지 않은 값 처리
+            if (mW <= 0 || mH <= 0) {
+                container.innerHTML = '<div class="text-slate-400 font-bold p-10">원장 크기를 올바르게 입력해주세요.</div>';
+                return;
+            }
+
+            let flatPieces = [];
+            let errorCount = 0;
+            pieces.forEach((p, idx) => {
+                if (p.w > 0 && p.h > 0) {
+                     if (p.w > mW || p.h > mH) {
+                         errorCount++; // 원장보다 큰 조각 체크
+                     } else {
+                         // 메모리 보호: 너무 많은 수량 제한 (브라우저 멈춤 방지)
+                         const safeQty = Math.min(p.qty, 1000); 
+                         for(let i=0; i<safeQty; i++) {
+                             flatPieces.push({ id: `A${idx+1}`, w: p.w, h: p.h, originalIdx: idx });
+                         }
+                     }
+                }
+            });
+
+            // Bin Packing 알고리즘 실행
+            const packer = new BinPacker(mW, mH);
+            const slabs = packer.fit(flatPieces);
+
+            // 렌더링
+            slabs.forEach((s, i) => {
+                const wrap = document.createElement('div');
+                wrap.className = "bg-white p-8 rounded-3xl shadow-sm border border-slate-200 flex flex-col items-center w-full transition-all hover:shadow-md";
+                
+                // Zero Division 방지 및 안전한 스케일 계산
+                const baseWidth = container.offsetWidth || 800; // 초기 로딩시 너비 방어
+                currentScale = Math.min((baseWidth * 0.95) / mW, 500 / mH);
+                if (!isFinite(currentScale) || currentScale <= 0) currentScale = 0.1;
+
+                let itemsHTML = s.items.map(item => {
+                    const minSide = Math.min(item.w, item.h) * currentScale;
+                    const fontSize = Math.max(Math.min(minSide * 0.28, (item.w * currentScale) * 0.18, 24), 8);
+                    
+                    // 텍스트가 너무 작으면 숨김 처리하여 깔끔하게 보임
+                    const textVisibility = (minSide < 15) ? 'opacity: 0;' : 'opacity: 1;';
+                    
+                    return `<div class="absolute piece-container piece-glass flex items-center justify-center overflow-hidden hover:bg-blue-50 hover:border-blue-500 transition-colors" 
+                          style="left:${item.x * currentScale}px; top:${item.y * currentScale}px; width:${item.w * currentScale}px; height:${item.h * currentScale}px;"
+                          title="${item.id} (${item.w}×${item.h})">
+                            <div class="piece-text text-center leading-tight px-1" style="font-size: ${fontSize}px; ${textVisibility}">
+                                <span>${item.id}</span><br>
+                                <span style="font-size: 80%; opacity: 0.9;">(${item.w}×${item.h})</span>
+                            </div>
+                        </div>`;
+                }).join('');
+
+                const bgStyle = slabImageUrl ? `background-image: url(${slabImageUrl});` : "background-image: radial-gradient(#e2e8f0 1.2px, transparent 1.2px); background-size: 30px 30px;";
+
+                wrap.innerHTML = `<div class="mb-4 flex justify-between items-center text-[10px] font-bold text-slate-400 uppercase tracking-widest w-full">
+                        <span class="bg-slate-900 text-white px-3 py-1 rounded-full shadow-md">원장 #${i+1}</span>
+                        <span>${mW}W × ${mH}H</span>
+                    </div>
+                    <div class="relative border-4 border-slate-300 slab-bg cursor-crosshair overflow-hidden shadow-inner" 
+                         style="width:${mW * currentScale}px; height:${mH * currentScale}px; ${bgStyle}"
+                         onmousemove="handleSimpleHover(event)" onmouseleave="document.getElementById('simple-guide')?.remove()">
+                        ${itemsHTML}
+                    </div>`;
+                container.appendChild(wrap);
+            });
+
+            // 통계 업데이트
+            const totalPieceArea = flatPieces.reduce((sum, p) => sum + (p.w * p.h), 0);
+            const usedSlabs = slabs.length;
+            const totalSlabArea = usedSlabs * (mW * mH);
+            
+            document.getElementById('slab-count').innerText = usedSlabs;
+            document.getElementById('used-area').innerText = `${(totalPieceArea / 1000000).toFixed(3)} m²`;
+            
+            if (usedSlabs > 0) {
+                 const loss = (totalSlabArea - totalPieceArea);
+                 document.getElementById('loss-value').innerText = `${(loss / 1000000).toFixed(3)} m²`;
+                 document.getElementById('efficiency-value').innerText = `${(totalPieceArea / totalSlabArea * 100).toFixed(1)}%`;
+            } else {
+                 document.getElementById('loss-value').innerText = "0.000 m²";
+                 document.getElementById('efficiency-value').innerText = "0.0%";
+            }
+            lucide.createIcons();
+        }
+
+        window.onload = init;
+        // 디바운스 적용으로 리사이즈 시 성능 저하 방지
+        let resizeTimer;
+        window.onresize = () => {
+            if (resizeTimer) clearTimeout(resizeTimer);
+            resizeTimer = setTimeout(calculate, 200);
+        };
+    </script>
+    <footer class="mt-12 py-6 border-t border-slate-200 text-center">
+            <p class="text-slate-400 text-xs font-medium tracking-wide">
+                &copy; <span id="current-year"></span> YHK. All rights reserved.
+            </p>
+     </footer>
+    </div> <script>
+        // ... 기존 스크립트들 ...
+
+        // [추가] 푸터 연도 자동 갱신 로직
+        document.getElementById('current-year').textContent = new Date().getFullYear();
+    </script>
+</body>
+</html>
